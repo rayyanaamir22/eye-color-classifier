@@ -17,7 +17,7 @@ See [plan.md](plan.md) for the full design and the reasoning behind it.
 |---|---|---|
 | 0 | Clean-up, new project layout | done |
 | 1 | Data engineering (`data_engineering/`) + shared preprocessing (`eyecolor/preprocess.py`) | done, waiting for datasets |
-| 2 | Training and evaluation (tiny / fast / accurate tiers) | not started |
+| 2 | Training and evaluation (tiny / fast / accurate tiers) | jobs ready, not yet trained |
 | 3 | ONNX export + lightweight inference CLI | not started |
 | 4 | Browser demo (MediaPipe + onnxruntime-web) | not started |
 
@@ -87,10 +87,60 @@ Real webcam frames are the target, so keep a small set the model never trains on
 2. Set `enabled: true` on the `webcam_test` source in `sources.yaml`.
 3. Rerun `crop` → `dedupe` → `build_manifest`. These crops get their own `webcam_test` split.
 
+## Training
+
+Install the training extras once: `pip install -e ".[dev,train]"`. Every job picks the best device
+automatically (CUDA, then Apple MPS, then CPU) and writes to `runs/<name>/` (git-ignored).
+
+| Job | Command | Model | Time on an M2 (measured speed, 30–40 epochs) |
+|---|---|---|---|
+| Baseline | `eyecolor train configs/tiny.yaml` | 60k-param CNN, 64 px | ~5 min |
+| Default | `eyecolor train configs/fast.yaml` | MobileNetV3-Small, 112 px | ~10 min |
+| Label clean-up | `eyecolor cleanup configs/fast.yaml --folds 5` | 5 × `fast` | ~45 min |
+| Accurate | `eyecolor train configs/accurate.yaml` | EfficientNet-B0, 224 px | ~1.5 h |
+
+Times are upper bounds: training stops early once validation stops improving.
+
+**Recommended order**
+
+```bash
+source .venv/bin/activate
+mkdir -p runs
+caffeinate -i eyecolor train configs/tiny.yaml   | tee runs/tiny.log     # keeps the Mac awake while it runs
+caffeinate -i eyecolor train configs/fast.yaml   | tee runs/fast.log
+eyecolor evaluate runs/tiny && eyecolor evaluate runs/fast              # compare: fast should clearly beat tiny
+
+# Find likely label errors, review them, rebuild the manifest, retrain
+caffeinate -i eyecolor cleanup configs/fast.yaml --folds 5 | tee runs/cleanup.log
+python -m data_engineering.report --queue-predictions runs/cleanup-fast/predictions.csv --min-conf 0.8
+python -m data_engineering.label_tool --queue data/labels/queue.csv
+python -m data_engineering.build_manifest
+caffeinate -i eyecolor train configs/fast.yaml --out runs/fast-clean | tee runs/fast-clean.log
+
+# The slow one, on the cleaned labels
+caffeinate -i eyecolor train configs/accurate.yaml | tee runs/accurate.log
+eyecolor evaluate runs/accurate
+```
+
+**If something stops it** (Ctrl-C, sleep, crash): rerun the same command with `--resume`; at most one
+epoch is lost. `cleanup` resumes by itself, skipping finished folds.
+
+**What a run leaves behind:** `best.pt` (best epoch by validation score), `last.pt` (for resuming),
+`history.csv` (one row per epoch), `metrics.json`. `eyecolor evaluate` adds `eval.md`, a readable report
+(accuracy, macro-F1, confusion matrices, calibration, accuracy per source and for sharp vs blurry
+crops, CPU latency), and `predictions_<split>.csv`.
+
+**Reading the log line:** `val coarse F1` is the main score (dark / intermediate / light, averaged
+over classes so that a rare class counts as much as a common one); `fine F1` is the same for the six
+colours. `*best*` marks the epoch saved to `best.pt`.
+
+**Out of memory on `accurate`:** lower `data.batch_size` in `configs/accurate.yaml` (32 → 16).
+
 ## Layout
 
 ```
-eyecolor/            shared Python package: labels, preprocessing, CLI (training/inference to come)
+eyecolor/            shared Python package: labels, preprocessing, data/augmentation, model, train, evaluate, CLI
+configs/             training configs: tiny, fast, accurate
 data_engineering/    dataset pipeline: sources.yaml, ingest, crop, dedupe, build_manifest, label_tool, report
 tests/               pytest suite (runs on synthetic images, no data or network needed)
 plan.md              design and roadmap

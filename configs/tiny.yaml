@@ -1,0 +1,20 @@
+# Baseline: a ~60k-parameter CNN at 64 px. Trains in a few minutes on CPU or MPS.
+# If the bigger models can't beat this, something is wrong with the data or the pipeline.
+name: tiny
+model:
+  arch: tiny_cnn          # built in (eyecolor/model.py), no download
+  pretrained: false
+  dropout: 0.1
+data:
+  size: 64
+  batch_size: 128
+  num_workers: 4
+train:
+  epochs: 40
+  lr: 3.0e-3
+  weight_decay: 1.0e-4
+  warmup_epochs: 1
+  label_smoothing: 0.1
+  fine_loss_weight: 0.5   # loss = CE(coarse) + this * CE(fine, only where a fine label exists)
+  patience: 10            # stop after this many epochs without a better val score
+  seed: 0

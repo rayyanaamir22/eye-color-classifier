@@ -84,7 +84,10 @@ def queue_conflicts() -> pd.DataFrame:
 
 
 def queue_predictions(df: pd.DataFrame, path: str, min_conf: float) -> pd.DataFrame:
-    pred = pd.read_csv(path).merge(df[["crop_id", "coarse", "label_status"]], on="crop_id")
+    pred = pd.read_csv(path)
+    # Compare against the *current* labels (they may have changed since the predictions were made).
+    pred = pred.drop(columns=[c for c in ("coarse", "fine", "label_status", "source") if c in pred])
+    pred = pred.merge(df[["crop_id", "coarse", "label_status"]], on="crop_id")
     pred = pred[pred["coarse"].notna() & (pred["pred_coarse"] != pred["coarse"]) & (pred["confidence"] >= min_conf)]
     pred = pred.sort_values("confidence", ascending=False)
     return pred[["crop_id"]].assign(reason="model_disagrees")

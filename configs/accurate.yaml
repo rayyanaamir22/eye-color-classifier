@@ -1,0 +1,20 @@
+# Slower, more accurate: EfficientNet-B0 (ImageNet-pretrained) at 224 px, ~4M parameters.
+# On an 8 GB Mac keep batch_size at 32 or lower; lower it further if you see out-of-memory errors.
+name: accurate
+model:
+  arch: efficientnet_b0
+  pretrained: true
+  dropout: 0.3
+data:
+  size: 224
+  batch_size: 32
+  num_workers: 4
+train:
+  epochs: 30
+  lr: 5.0e-4
+  weight_decay: 0.05
+  warmup_epochs: 1
+  label_smoothing: 0.1
+  fine_loss_weight: 0.5
+  patience: 8
+  seed: 0

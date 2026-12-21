@@ -1,10 +1,12 @@
 """`eyecolor` command line.
 
-Available now:
-  eyecolor preview            live webcam view of the iris crops the model will see
-  eyecolor crop IMAGE [-o D]  run preprocessing on one image and save the crops
+  eyecolor preview                       live webcam view of the iris crops the model will see
+  eyecolor crop IMAGE [-o D]             run preprocessing on one image and save the crops
+  eyecolor train CONFIG [--resume]       train one model tier (configs/tiny|fast|accurate.yaml)
+  eyecolor evaluate RUN_DIR              full report for a trained run (e.g. runs/fast)
+  eyecolor cleanup CONFIG [--folds 5]    out-of-fold predictions to find label errors
 
-Training, evaluation, export and model inference arrive in later phases.
+Export and model inference arrive in Phase 3.
 """
 
 from __future__ import annotations
@@ -82,6 +84,29 @@ def cmd_crop(args: argparse.Namespace) -> None:
         print("no eyes found")
 
 
+def cmd_train(args: argparse.Namespace) -> None:
+    from .train import run_train
+    run_train(args.config, args.manifest, args.data_root, args.out, args.epochs, args.device,
+              args.resume, args.limit_batches)
+
+
+def cmd_evaluate(args: argparse.Namespace) -> None:
+    from .evaluate import EVAL_SPLITS, run_evaluate
+    run_evaluate(args.run, args.manifest, args.data_root, tuple(args.splits or EVAL_SPLITS), args.device)
+
+
+def cmd_cleanup(args: argparse.Namespace) -> None:
+    from .train import run_cleanup
+    run_cleanup(args.config, args.folds, args.manifest, args.data_root, args.out, args.epochs,
+                args.device, args.limit_batches)
+
+
+def _common(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--manifest", default="data/processed/manifest.csv")
+    p.add_argument("--data-root", default="data")
+    p.add_argument("--device", help="cuda | mps | cpu (default: best available)")
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="eyecolor")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -92,6 +117,27 @@ def main(argv: list[str] | None = None) -> None:
     pc.add_argument("image")
     pc.add_argument("-o", "--out", default="data/debug")
     pc.set_defaults(fn=cmd_crop)
+    pt = sub.add_parser("train", help="train one model tier")
+    pt.add_argument("config")
+    pt.add_argument("--resume", action="store_true", help="continue from <out>/last.pt")
+    pt.add_argument("--out", help="run directory (default runs/<config name>)")
+    pt.add_argument("--epochs", type=int, help="override the config's epoch count")
+    pt.add_argument("--limit-batches", type=int, default=0, help="smoke test: stop each epoch after N batches")
+    _common(pt)
+    pt.set_defaults(fn=cmd_train)
+    pe = sub.add_parser("evaluate", help="evaluate a trained run's best.pt")
+    pe.add_argument("run")
+    pe.add_argument("--splits", nargs="*", help="default: val test ood_test webcam_test (those present)")
+    _common(pe)
+    pe.set_defaults(fn=cmd_evaluate)
+    pk = sub.add_parser("cleanup", help="k-fold out-of-fold predictions for label review")
+    pk.add_argument("config")
+    pk.add_argument("--folds", type=int, default=5)
+    pk.add_argument("--out", help="default runs/cleanup-<config name>")
+    pk.add_argument("--epochs", type=int)
+    pk.add_argument("--limit-batches", type=int, default=0)
+    _common(pk)
+    pk.set_defaults(fn=cmd_cleanup)
     args = p.parse_args(argv)
     args.fn(args)
 

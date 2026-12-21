@@ -1,0 +1,20 @@
+# Default model: MobileNetV3-Small (ImageNet-pretrained) at 112 px, ~1.5M parameters.
+# Target for the webcam, the browser demo and small devices.
+name: fast
+model:
+  arch: mobilenetv3_small_100   # any timm model name works
+  pretrained: true
+  dropout: 0.2
+data:
+  size: 112
+  batch_size: 64
+  num_workers: 4
+train:
+  epochs: 30
+  lr: 1.0e-3
+  weight_decay: 0.05
+  warmup_epochs: 1
+  label_smoothing: 0.1
+  fine_loss_weight: 0.5
+  patience: 8
+  seed: 0

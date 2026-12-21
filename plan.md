@@ -30,7 +30,7 @@ The draft `plan.md` in the repo (a login gate with a backend) is replaced by thi
 | Demo | **Static site (Vite + TypeScript)**, deployable to GitHub Pages, fully on-device | No server and no images leave the browser. |
 
 ### Model tiers (same two-head output, same ONNX interface)
-- `tiny`: a tiny MLP on masked-iris LAB colour histograms. Runs in microseconds and doubles as a sanity baseline. If a CNN can't beat it, something is wrong.
+- `tiny`: a ~60k-parameter CNN at 64 px. Runs in well under a millisecond and doubles as a sanity baseline. If the bigger models can't beat it, something is wrong. (Originally an MLP on LAB colour histograms; changed so every tier has the same image-in, two-heads-out interface and the browser never computes histograms.)
 - `fast` (default): MobileNetV3-Small at 112 px, exported to INT8/FP16 ONNX at about 1–2 MB. This is the webcam / browser / Pi target.
 - `accurate`: EfficientNet-B0 or ConvNeXt-Nano at 224 px. Slower, but leaves room for the accuracy gains you asked about.
 

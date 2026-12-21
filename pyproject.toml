@@ -25,11 +25,8 @@ dependencies = [
 [project.optional-dependencies]
 train = [
   "torch>=2.3",
-  "torchvision>=0.18",
+  "torchvision>=0.20",   # transforms.v2.JPEG
   "timm>=1.0",
-  "albumentations>=1.4",
-  "scikit-learn>=1.4",
-  "onnx>=1.16",
 ]
 dev = ["pytest>=8"]
 
