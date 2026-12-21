@@ -1,0 +1,38 @@
+# Every dataset that feeds the manifest. Add Roboflow datasets with:
+#   python -m data_engineering.ingest --add https://universe.roboflow.com/<workspace>/<project>[/dataset/<version>]
+# then check the licence and label_map by hand.
+#
+# Fields
+#   name       unique id, used as the folder name under data/raw/
+#   kind       roboflow | local
+#   workspace, project, version   (roboflow) as in the Universe URL
+#   path       (local) folder laid out as <path>/<label>/<image>
+#   license    copy it from the dataset page; leave "unknown" and the source is still used, but flagged in reports
+#   enabled    false = skip everywhere
+#   holdout    true  = never train on it; the whole source becomes the out-of-distribution test split
+#   split      force every image of this source into one split (e.g. webcam_test)
+#   label_map  raw class name -> canonical fine class (amber, blue, brown, gray, green, hazel),
+#              a coarse class (dark, intermediate, light), or null to drop that class.
+#              Unlisted classes fall back to built-in aliases (grey->gray, ...); anything else becomes "unsure".
+
+sources:
+  # The dataset v0 was trained on. Kept as a starting point; its labels are unverified.
+  - name: rf_eye_color_bc6ji
+    kind: roboflow
+    workspace: fashion-by4cb
+    project: eye-color-bc6ji
+    version: 4
+    url: https://universe.roboflow.com/fashion-by4cb/eye-color-bc6ji
+    license: unknown
+    enabled: true
+    holdout: false
+    label_map: {}
+
+  # Your own webcam frames: data/webcam_test/<label>/*.jpg. The real target domain; never trained on.
+  - name: webcam_test
+    kind: local
+    path: data/webcam_test
+    license: own
+    enabled: false
+    split: webcam_test
+    label_map: {}

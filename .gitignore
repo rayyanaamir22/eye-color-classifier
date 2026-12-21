@@ -1,1 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
 venv/
+.pytest_cache/
+
+# Secrets
+.env
+
+# Data and training outputs (large, regenerable)
+data/
+runs/
+*.onnx
+*.pt
+*.h5
+
+# Web
+web/node_modules/
+web/dist/
+
+# OS
+.DS_Store
