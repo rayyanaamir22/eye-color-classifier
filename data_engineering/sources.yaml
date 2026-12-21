@@ -25,7 +25,7 @@ sources:
     project: eye-color-bc6ji
     version: 4
     url: https://universe.roboflow.com/fashion-by4cb/eye-color-bc6ji
-    license: unknown
+    license: CC BY 4.0
     enabled: true
     holdout: false
     label_map: {}
@@ -45,7 +45,7 @@ sources:
     project: eye-color-zugdl
     version: 1
     url: https://universe.roboflow.com/guide-mnmib/eye-color-zugdl
-    license: unknown
+    license: CC BY 4.0
     enabled: true
     holdout: false
     label_map:
@@ -57,7 +57,7 @@ sources:
     project: eye-color-analysis-test
     version: 1
     url: https://universe.roboflow.com/ash-l9xgp/eye-color-analysis-test
-    license: unknown
+    license: CC BY 4.0
     enabled: true
     holdout: false
     locate: eye_crops   # detection boxes cut around single eyes

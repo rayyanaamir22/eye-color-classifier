@@ -95,3 +95,17 @@ data_engineering/    dataset pipeline: sources.yaml, ingest, crop, dedupe, build
 tests/               pytest suite (runs on synthetic images, no data or network needed)
 plan.md              design and roadmap
 ```
+
+## Data credits
+
+The training data comes from these Roboflow Universe datasets, all licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
+
+- [Eye Color](https://universe.roboflow.com/fashion-by4cb/eye-color-bc6ji) by fashion-by4cb
+- [Eye Color](https://universe.roboflow.com/guide-mnmib/eye-color-zugdl) by guide-mnmib
+- [Eye Color Analysis Test](https://universe.roboflow.com/ash-l9xgp/eye-color-analysis-test) by ash-l9xgp
+
+Changes made: images were cropped to the iris, white-balanced and masked; near-duplicates were
+grouped; unusable crops were removed; some labels were corrected; class names were mapped to a
+common label set (see `data_engineering/sources.yaml`). The images themselves are not
+redistributed in this repository.
