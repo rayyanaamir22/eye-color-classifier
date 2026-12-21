@@ -1,7 +1,7 @@
 import numpy as np
 
 from eyecolor.preprocess import (
-    CROP_SCALE, NEUTRAL, EyeLocation, estimate_gains, locate_closeup, make_crop,
+    CROP_SCALE, NEUTRAL, EyeLocation, estimate_gains, locate_closeup, make_crop, plausible_landmarks,
 )
 
 
@@ -52,3 +52,12 @@ def test_tiny_iris_is_unusable(synthetic_eye):
     img, c, _, _ = synthetic_eye
     crop = make_crop(img, EyeLocation("unknown", c, 4.0, "center"), out_size=64)
     assert "tiny_iris" in crop.flags and not crop.usable
+
+
+def test_landmark_plausibility():
+    def eye(r, width):
+        return EyeLocation("left", (0, 0), r, "landmarks", eye_width=width)
+    assert plausible_landmarks(eye(12, 50))        # iris ~half the eye width
+    assert not plausible_landmarks(eye(40, 50))    # iris wider than the eye
+    assert not plausible_landmarks(eye(2, 50))     # iris a speck inside a big eye
+    assert plausible_landmarks(EyeLocation("unknown", (0, 0), 10, "hough"))  # no width: not judged

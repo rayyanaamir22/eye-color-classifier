@@ -79,13 +79,15 @@ data/, runs/, *.onnx, .env → .gitignore
    - Unusable images are rejected.
 4. `dedupe.py` clusters near-duplicates with perceptual hashing, across sources too. The cluster becomes `group_id`, so **splits are done by group**: no augmented copy of a training image ever lands in val/test (the likely v0 "overfitting").
 5. `build_manifest.py` writes one manifest. Splits are 80/10/10 by group, plus **one whole source held out** as an out-of-distribution test, plus `data/webcam_test/`: about 50 frames of you and consenting friends, the real target domain.
-6. Labelling loop:
+6. Localisation for dataset images that aren't full faces (half-faces, masks, macro shots): Haar eye boxes, then the most iris-like circle in each box. Landmark results whose iris/eye-width ratio is implausible fall back to this too. Broken crops get rejected in review.
+7. Labelling loop:
    - You label a few hundred in `label_tool.py` to set the standard.
    - I take over: I review crop grids myself and use model-assisted pre-labels.
    - `report.py` queues samples where a trained model confidently disagrees with the source label, for review.
 
 ### Phase 2: Training and evaluation (`eyecolor/`)
 - Augmentations aimed at real webcams: colour temperature / white-balance jitter, brightness, blur, JPEG, small rotation and scale, horizontal flip. No hue shifts big enough to change the eye colour.
+- **Random downscale/pixelation for every class.** In the first source, light eyes are mostly tiny upscaled images and brown eyes are sharp photos, so without this the model can learn "pixelated means light eyes". Also report accuracy split by image sharpness to confirm the shortcut is gone.
 - Loss: CE(coarse) + CE(fine, masked when unsure), with class-balanced sampling and label smoothing.
 - `evaluate.py` reports macro-F1 per head, confusion matrices, per-source accuracy, OOD-source and webcam-set accuracy, calibration (ECE) and latency.
 - Order: train `tiny` → `fast` → `accurate`. Compare in one table in the README.

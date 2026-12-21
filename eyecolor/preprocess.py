@@ -7,8 +7,10 @@ must all follow it step for step:
 1. Locate each eye.
    * Full-face images: MediaPipe Face Landmarker. Iris centre = landmark 468
      (right) / 473 (left), radius = mean distance to the 4 iris boundary points.
-   * Close-up eye images (no face found): Hough circle nearest the image
-     centre, else a centre crop. ``method`` records which one was used.
+   * Partial faces / close-ups (dataset building only, no plausible face):
+     Haar eye boxes, then the most iris-like circle inside each; else the
+     most iris-like circle in the whole image; else a centre crop.
+     ``method`` records which one was used (landmarks/haar/hough/center).
 2. Estimate the colour of "white" from sclera pixels (the brightest, least
    saturated pixels inside the eye contour but outside the iris). Fallback: brightest
    unsaturated pixels of the whole image. Per-channel gains map that white to
@@ -62,6 +64,8 @@ LANDMARKER_URL = (
 # Close-up (no face) fallback.
 CLOSEUP_MIN_CONTRAST = 10.0   # outer ring must be this much brighter than the inside (0-255 gray)
 CLOSEUP_MAX_CANDIDATES = 8
+HAAR_MIN_EYE_FRAC = 0.10      # smallest eye box, as a fraction of the image's short side
+IRIS_TO_EYE_WIDTH = (0.25, 0.85)  # plausible iris diameter / eye width for landmark results
 
 # Quality thresholds.
 MIN_IRIS_RADIUS_PX = 6       # hard reject below this
@@ -75,9 +79,10 @@ class EyeLocation:
     side: str                       # "left" / "right" (the person's), or "unknown"
     center: tuple[float, float]     # (x, y) in image pixels
     radius: float                   # iris radius in pixels
-    method: str                     # "landmarks" | "hough" | "center"
+    method: str                     # "landmarks" | "haar" | "hough" | "center"
     contour: np.ndarray | None = None  # (N, 2) eyelid polygon, pixels
     openness: float | None = None   # lid gap / eye width
+    eye_width: float | None = None  # corner-to-corner distance, pixels (landmarks only)
 
 
 @dataclass
@@ -129,40 +134,96 @@ def eyes_from_landmarks(landmarks, width: int, height: int) -> list[EyeLocation]
         width_px = float(np.linalg.norm(c2 - c1)) or 1.0
         openness = float(np.linalg.norm(up - low)) / width_px
         eyes.append(EyeLocation(side, (float(center[0]), float(center[1])), radius,
-                                "landmarks", pts[list(contour)].copy(), openness))
+                                "landmarks", pts[list(contour)].copy(), openness, width_px))
     return eyes
 
 
+def _best_iris_circle(gray: np.ndarray, box: tuple[int, int, int, int], r_min: float, r_max: float):
+    """Best iris-like circle inside ``box`` (x0, y0, x1, y1), as (x, y, r) in image pixels, or None.
+
+    Candidates come from a Hough transform. An iris is darker than the sclera
+    and skin around it, so each candidate is scored by
+    (mean of a thin ring just outside) - (mean inside), minus a mild penalty
+    for distance from the box centre.
+    """
+    x0, y0, x1, y1 = box
+    sub = cv2.medianBlur(gray[y0:y1, x0:x1], 5)
+    bw, bh = x1 - x0, y1 - y0
+    circles = cv2.HoughCircles(sub, cv2.HOUGH_GRADIENT, dp=1.5, minDist=max(4, r_min),
+                               param1=100, param2=25, minRadius=max(3, int(r_min)), maxRadius=int(r_max))
+    if circles is None:
+        return None
+    h, w = gray.shape
+    best, best_score = None, CLOSEUP_MIN_CONTRAST
+    for cx, cy, r in circles[0][:CLOSEUP_MAX_CANDIDATES]:
+        x, y = cx + x0, cy + y0
+        inside = np.zeros((h, w), np.uint8)
+        cv2.circle(inside, (round(x), round(y)), round(r * 0.9), 1, -1)
+        ring = np.zeros((h, w), np.uint8)
+        cv2.circle(ring, (round(x), round(y)), round(r * 1.3), 1, -1)
+        cv2.circle(ring, (round(x), round(y)), round(r * 1.05), 0, -1)
+        if not ring.any() or not inside.any():
+            continue
+        contrast = float(gray[ring.astype(bool)].mean() - gray[inside.astype(bool)].mean())
+        score = contrast - 20.0 * np.hypot(cx - bw / 2, cy - bh / 2) / min(bw, bh)
+        if score > best_score:
+            best, best_score = (float(x), float(y), float(r)), score
+    return best
+
+
 def locate_closeup(image: np.ndarray) -> EyeLocation:
-    """Fallback for close-up eye photos where no face is detected."""
+    """Whole-image fallback for a photo that is mostly one eye."""
     h, w = image.shape[:2]
     m = min(h, w)
     gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
-    gray = cv2.medianBlur(gray, 5)
-    circles = cv2.HoughCircles(
-        gray, cv2.HOUGH_GRADIENT, dp=1.5, minDist=m / 8, param1=100, param2=30,
-        minRadius=int(m * 0.08), maxRadius=int(m * 0.5),
-    )
-    if circles is not None:
-        # An iris is darker than the sclera around it. Score each candidate by
-        # (mean of a thin ring just outside) - (mean inside), with a mild
-        # penalty for distance from the image centre.
-        best, best_score = None, CLOSEUP_MIN_CONTRAST
-        for x, y, r in circles[0][:CLOSEUP_MAX_CANDIDATES]:
-            inside = np.zeros((h, w), np.uint8)
-            cv2.circle(inside, (round(x), round(y)), round(r * 0.9), 1, -1)
-            ring = np.zeros((h, w), np.uint8)
-            cv2.circle(ring, (round(x), round(y)), round(r * 1.3), 1, -1)
-            cv2.circle(ring, (round(x), round(y)), round(r * 1.05), 0, -1)
-            if not ring.any() or not inside.any():
-                continue
-            contrast = float(gray[ring.astype(bool)].mean() - gray[inside.astype(bool)].mean())
-            score = contrast - 20.0 * np.hypot(x - w / 2, y - h / 2) / m
-            if score > best_score:
-                best, best_score = (x, y, r), score
-        if best is not None:
-            return EyeLocation("unknown", (float(best[0]), float(best[1])), float(best[2]), "hough")
+    best = _best_iris_circle(gray, (0, 0, w, h), m * 0.08, m * 0.5)
+    if best is not None:
+        return EyeLocation("unknown", (best[0], best[1]), best[2], "hough")
     return EyeLocation("unknown", (w / 2, h / 2), m * 0.3, "center")
+
+
+_EYE_CASCADE = None
+
+
+def locate_eyes_haar(image: np.ndarray) -> list[EyeLocation]:
+    """For partial faces (masks, crops, hands): find eye boxes, then the iris inside each."""
+    global _EYE_CASCADE
+    if _EYE_CASCADE is None:
+        _EYE_CASCADE = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_eye.xml")
+    h, w = image.shape[:2]
+    m = min(h, w)
+    gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+    boxes = _EYE_CASCADE.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=8,
+                                          minSize=(int(m * HAAR_MIN_EYE_FRAC),) * 2)
+    eyes = []
+    for bx, by, bw, bh in sorted(boxes, key=lambda b: -b[2] * b[3])[:2]:
+        best = _best_iris_circle(gray, (bx, by, bx + bw, by + bh), bw * 0.12, bw * 0.35)
+        if best is not None:
+            eyes.append(EyeLocation("unknown", (best[0], best[1]), best[2], "haar"))
+    if len(eyes) == 2:
+        # Unmirrored photo: the person's right eye is on the image's left.
+        eyes.sort(key=lambda e: e.center[0])
+        eyes[0].side, eyes[1].side = "right", "left"
+        if abs(eyes[0].center[0] - eyes[1].center[0]) < eyes[0].radius:  # same eye found twice
+            eyes = eyes[:1]
+            eyes[0].side = "unknown"
+    return eyes
+
+
+def locate_without_face(image: np.ndarray) -> list[EyeLocation]:
+    """Dataset-only fallback when Face Landmarker finds no (plausible) face.
+
+    Webcam and browser inference always see full faces and never use this,
+    so it has no counterpart in web/src/preprocess.ts.
+    """
+    return locate_eyes_haar(image) or [locate_closeup(image)]
+
+
+def plausible_landmarks(eye: EyeLocation) -> bool:
+    """Iris diameter should be a sensible fraction of the eye's width."""
+    if eye.eye_width is None or eye.eye_width <= 0:
+        return True
+    return IRIS_TO_EYE_WIDTH[0] <= 2 * eye.radius / eye.eye_width <= IRIS_TO_EYE_WIDTH[1]
 
 
 # ----------------------------------------------------------------------------
@@ -309,9 +370,12 @@ class IrisExtractor:
         else:
             result = self._landmarker.detect(mp_image)
         if result.face_landmarks:
-            return eyes_from_landmarks(result.face_landmarks[0], w, h)
+            eyes = eyes_from_landmarks(result.face_landmarks[0], w, h)
+            # On close-ups MediaPipe sometimes "finds" a face that isn't there.
+            if self.video or not self.closeup_fallback or all(plausible_landmarks(e) for e in eyes):
+                return eyes
         if self.closeup_fallback and not self.video:
-            return [locate_closeup(image)]
+            return locate_without_face(image)
         return []
 
     def extract(self, image: np.ndarray, timestamp_ms: int | None = None) -> list[IrisCrop]:
