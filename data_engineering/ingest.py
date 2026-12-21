@@ -69,8 +69,56 @@ def download(src: dict, api_key: str, force: bool) -> None:
     if version in (None, "latest"):
         version = max(int(str(v.version).split("/")[-1]) for v in project.versions())
         print(f"  {src['name']}: using latest version {version}; pin it in sources.yaml for reproducibility")
-    # "folder" is Roboflow's classification export: <split>/<class>/<image>.
-    project.version(int(version)).download("folder", location=str(dest), overwrite=True)
+    if getattr(project, "type", "classification") == "object-detection":
+        # Boxes around eyes, each labelled with a colour: download as YOLO and cut the boxes out.
+        tmp = dest.parent / f"_{src['name']}_yolo"
+        if tmp.exists():
+            shutil.rmtree(tmp)
+        project.version(int(version)).download("yolov8", location=str(tmp), overwrite=True)
+        n = boxes_to_folder(tmp, dest, src.get("box_pad", BOX_PAD))
+        shutil.rmtree(tmp)
+        print(f"  {src['name']}: detection project, cut out {n} labelled eye boxes")
+        if src.get("locate") != "eye_crops":
+            print(f"  {src['name']}: if the boxes are single eyes, set `locate: eye_crops` in sources.yaml")
+    else:
+        # "folder" is Roboflow's classification export: <split>/<class>/<image>.
+        project.version(int(version)).download("folder", location=str(dest), overwrite=True)
+
+
+BOX_PAD = 0.25  # grow each box by this fraction per side, so the crop step sees some sclera
+
+
+def boxes_to_folder(yolo_dir, dest, pad: float = BOX_PAD) -> int:
+    """Turn a YOLO export (<split>/images, <split>/labels, data.yaml) into <dest>/<split>/<class>/<image>."""
+    import cv2
+    import yaml
+
+    names = yaml.safe_load((yolo_dir / "data.yaml").read_text())["names"]
+    if isinstance(names, dict):
+        names = [names[k] for k in sorted(names)]
+    n = 0
+    for label_file in sorted(yolo_dir.glob("*/labels/*.txt")):
+        split = label_file.parent.parent.name
+        images = [p for p in label_file.parent.parent.joinpath("images").glob(label_file.stem + ".*")]
+        img = cv2.imread(str(images[0])) if images else None
+        if img is None:
+            continue
+        h, w = img.shape[:2]
+        for k, line in enumerate(label_file.read_text().split("\n")):
+            parts = line.split()
+            if len(parts) != 5:  # skip empty lines and polygon labels
+                continue
+            cls, cx, cy, bw, bh = int(parts[0]), *map(float, parts[1:])
+            x0, x1 = int((cx - bw / 2 - bw * pad) * w), int((cx + bw / 2 + bw * pad) * w)
+            y0, y1 = int((cy - bh / 2 - bh * pad) * h), int((cy + bh / 2 + bh * pad) * h)
+            crop = img[max(0, y0):min(h, y1), max(0, x0):min(w, x1)]
+            if crop.size == 0:
+                continue
+            out = dest / split / str(names[cls]) / f"{label_file.stem}_{k}.jpg"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            cv2.imwrite(str(out), crop)
+            n += 1
+    return n
 
 
 def main(argv: list[str] | None = None) -> None:

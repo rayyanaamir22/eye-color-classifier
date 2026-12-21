@@ -64,6 +64,8 @@ LANDMARKER_URL = (
 # Close-up (no face) fallback.
 CLOSEUP_MIN_CONTRAST = 10.0   # outer ring must be this much brighter than the inside (0-255 gray)
 CLOSEUP_MAX_CANDIDATES = 8
+CLOSEUP_MIN_RADIUS_FRAC = 0.12   # a close-up's iris radius is at least this fraction of the short side
+CLOSEUP_VS_LANDMARK_RATIO = 3.0  # ...and this many times the landmark iris radius
 HAAR_MIN_EYE_FRAC = 0.10      # smallest eye box, as a fraction of the image's short side
 IRIS_TO_EYE_WIDTH = (0.25, 0.85)  # plausible iris diameter / eye width for landmark results
 
@@ -219,6 +221,15 @@ def locate_without_face(image: np.ndarray) -> list[EyeLocation]:
     return locate_eyes_haar(image) or [locate_closeup(image)]
 
 
+def _looks_like_closeup(image: np.ndarray, eyes: list[EyeLocation]) -> bool:
+    """True if the image holds a big iris-like circle far larger than the landmark irises."""
+    h, w = image.shape[:2]
+    m = min(h, w)
+    gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+    big = _best_iris_circle(gray, (0, 0, w, h), m * CLOSEUP_MIN_RADIUS_FRAC, m * 0.5)
+    return big is not None and big[2] > CLOSEUP_VS_LANDMARK_RATIO * max(e.radius for e in eyes)
+
+
 def plausible_landmarks(eye: EyeLocation) -> bool:
     """Iris diameter should be a sensible fraction of the eye's width."""
     if eye.eye_width is None or eye.eye_width <= 0:
@@ -361,7 +372,11 @@ class IrisExtractor:
         )
         self._landmarker = vision.FaceLandmarker.create_from_options(opts)
 
-    def locate(self, image: np.ndarray, timestamp_ms: int | None = None) -> list[EyeLocation]:
+    def locate(self, image: np.ndarray, timestamp_ms: int | None = None,
+               use_face: bool = True) -> list[EyeLocation]:
+        """``use_face=False`` skips Face Landmarker, for images known to be eye crops."""
+        if not use_face and not self.video:
+            return locate_without_face(image)
         h, w = image.shape[:2]
         mp_image = self._mp.Image(image_format=self._mp.ImageFormat.SRGB,
                                   data=np.ascontiguousarray(image))
@@ -371,15 +386,18 @@ class IrisExtractor:
             result = self._landmarker.detect(mp_image)
         if result.face_landmarks:
             eyes = eyes_from_landmarks(result.face_landmarks[0], w, h)
-            # On close-ups MediaPipe sometimes "finds" a face that isn't there.
-            if self.video or not self.closeup_fallback or all(plausible_landmarks(e) for e in eyes):
+            # On close-ups MediaPipe sometimes "finds" a whole tiny face inside one eye.
+            if self.video or not self.closeup_fallback:
+                return eyes
+            if all(plausible_landmarks(e) for e in eyes) and not _looks_like_closeup(image, eyes):
                 return eyes
         if self.closeup_fallback and not self.video:
             return locate_without_face(image)
         return []
 
-    def extract(self, image: np.ndarray, timestamp_ms: int | None = None) -> list[IrisCrop]:
-        return [make_crop(image, eye, self.out_size) for eye in self.locate(image, timestamp_ms)]
+    def extract(self, image: np.ndarray, timestamp_ms: int | None = None,
+                use_face: bool = True) -> list[IrisCrop]:
+        return [make_crop(image, eye, self.out_size) for eye in self.locate(image, timestamp_ms, use_face)]
 
     def close(self) -> None:
         self._landmarker.close()

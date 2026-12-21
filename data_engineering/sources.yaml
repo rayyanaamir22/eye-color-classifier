@@ -11,6 +11,8 @@
 #   enabled    false = skip everywhere
 #   holdout    true  = never train on it; the whole source becomes the out-of-distribution test split
 #   split      force every image of this source into one split (e.g. webcam_test)
+#   locate     auto (default): try face landmarks, fall back to eye finding | eye_crops: every image is
+#              one eye (e.g. boxes cut from a detection project), so never look for a face
 #   label_map  raw class name -> canonical fine class (amber, blue, brown, gray, green, hazel),
 #              a coarse class (dark, intermediate, light), or null to drop that class.
 #              Unlisted classes fall back to built-in aliases (grey->gray, ...); anything else becomes "unsure".
@@ -36,3 +38,28 @@ sources:
     enabled: false
     split: webcam_test
     label_map: {}
+
+  - name: rf_eye_color_zugdl
+    kind: roboflow
+    workspace: guide-mnmib
+    project: eye-color-zugdl
+    version: 1
+    url: https://universe.roboflow.com/guide-mnmib/eye-color-zugdl
+    license: unknown
+    enabled: true
+    holdout: false
+    label_map:
+      black: brown   # very dark brown
+
+  - name: rf_eye_color_analysis_test
+    kind: roboflow
+    workspace: ash-l9xgp
+    project: eye-color-analysis-test
+    version: 1
+    url: https://universe.roboflow.com/ash-l9xgp/eye-color-analysis-test
+    license: unknown
+    enabled: true
+    holdout: false
+    locate: eye_crops   # detection boxes cut around single eyes
+    label_map:
+      green-bown-hazel-amber-blue: null   # catch-all class, no single colour

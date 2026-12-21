@@ -54,7 +54,7 @@ def process_source(src: dict, extractor: IrisExtractor, done: set[str]) -> list[
             print(f"    unreadable: {raw_rel}")
             continue
         sha = _sha1(path)
-        for c in extractor.extract(rgb):
+        for c in extractor.extract(rgb, use_face=src.get("locate", "auto") != "eye_crops"):
             crop_id = f"{src['name']}/{sha[:16]}_{c.eye.side}"
             crop_path = CROPS_DIR / f"{crop_id}.png"
             cv2.imwrite(str(crop_path), cv2.cvtColor(c.image, cv2.COLOR_RGB2BGR))
