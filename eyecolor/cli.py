@@ -87,7 +87,7 @@ def cmd_crop(args: argparse.Namespace) -> None:
 def cmd_train(args: argparse.Namespace) -> None:
     from .train import run_train
     run_train(args.config, args.manifest, args.data_root, args.out, args.epochs, args.device,
-              args.resume, args.limit_batches)
+              args.resume, args.limit_batches, args.set)
 
 
 def cmd_evaluate(args: argparse.Namespace) -> None:
@@ -98,7 +98,7 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
 def cmd_cleanup(args: argparse.Namespace) -> None:
     from .train import run_cleanup
     run_cleanup(args.config, args.folds, args.manifest, args.data_root, args.out, args.epochs,
-                args.device, args.limit_batches)
+                args.device, args.limit_batches, args.set)
 
 
 def _common(p: argparse.ArgumentParser) -> None:
@@ -123,6 +123,7 @@ def main(argv: list[str] | None = None) -> None:
     pt.add_argument("--out", help="run directory (default runs/<config name>)")
     pt.add_argument("--epochs", type=int, help="override the config's epoch count")
     pt.add_argument("--limit-batches", type=int, default=0, help="smoke test: stop each epoch after N batches")
+    pt.add_argument("--set", nargs="*", metavar="KEY=VALUE", help="config overrides, e.g. data.batch_size=16")
     _common(pt)
     pt.set_defaults(fn=cmd_train)
     pe = sub.add_parser("evaluate", help="evaluate a trained run's best.pt")
@@ -136,6 +137,7 @@ def main(argv: list[str] | None = None) -> None:
     pk.add_argument("--out", help="default runs/cleanup-<config name>")
     pk.add_argument("--epochs", type=int)
     pk.add_argument("--limit-batches", type=int, default=0)
+    pk.add_argument("--set", nargs="*", metavar="KEY=VALUE", help="config overrides, e.g. data.num_workers=2")
     _common(pk)
     pk.set_defaults(fn=cmd_cleanup)
     args = p.parse_args(argv)

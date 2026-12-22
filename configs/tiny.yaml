@@ -18,3 +18,4 @@ train:
   fine_loss_weight: 0.5   # loss = CE(coarse) + this * CE(fine, only where a fine label exists)
   patience: 10            # stop after this many epochs without a better val score
   seed: 0
+  amp: true              # mixed precision; only used on CUDA (Colab), ignored on MPS/CPU

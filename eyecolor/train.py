@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import random
 import time
 from pathlib import Path
@@ -46,6 +47,27 @@ def pick_device(name: str | None = None) -> torch.device:
 def load_config(path: str | Path) -> dict:
     with open(path) as f:
         return yaml.safe_load(f)
+
+
+def apply_overrides(cfg: dict, overrides: list[str] | None) -> dict:
+    """Apply ``section.key=value`` strings, e.g. ``data.batch_size=16`` (values parsed as YAML)."""
+    for item in overrides or []:
+        key, _, value = item.partition("=")
+        if not _:
+            raise ValueError(f"override must look like section.key=value: {item!r}")
+        node = cfg
+        *parents, last = key.strip().split(".")
+        for k in parents:
+            node = node.setdefault(k, {})
+        node[last] = yaml.safe_load(value)
+    return cfg
+
+
+def save_atomic(obj, path: Path) -> None:
+    """Write to a temp file, then rename: an interrupted save never leaves a broken checkpoint."""
+    tmp = path.with_name(path.name + ".tmp")
+    torch.save(obj, tmp)
+    os.replace(tmp, path)
 
 
 def seed_everything(seed: int) -> None:
@@ -90,6 +112,8 @@ def train(cfg: dict, train_df: pd.DataFrame, val_df: pd.DataFrame, out_dir: str 
     ce_coarse = nn.CrossEntropyLoss(label_smoothing=t.get("label_smoothing", 0.0), ignore_index=IGNORE)
     ce_fine = nn.CrossEntropyLoss(label_smoothing=t.get("label_smoothing", 0.0), ignore_index=IGNORE)
     w_fine = t.get("fine_loss_weight", 0.5)
+    use_amp = dev.type == "cuda" and t.get("amp", True)  # mixed precision: big speed-up on CUDA GPUs
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
 
     start_epoch, best, best_metrics, stale, history = 0, -1.0, None, 0, []
     if resume and (out / "last.pt").exists():
@@ -97,9 +121,14 @@ def train(cfg: dict, train_df: pd.DataFrame, val_df: pd.DataFrame, out_dir: str 
         model.load_state_dict(ck["model"])
         opt.load_state_dict(ck["optimizer"])
         sched.load_state_dict(ck["scheduler"])
+        if ck.get("scaler"):
+            scaler.load_state_dict(ck["scaler"])
         start_epoch, best, stale = ck["epoch"] + 1, ck["best"], ck["stale"]
         best_metrics, history = ck.get("best_metrics"), ck.get("history", [])
-        print(f"resumed from epoch {ck['epoch'] + 1} (best score {best:.4f})")
+        if ck.get("finished"):
+            print(f"{out}: already finished ({len(history)} epochs, best score {best:.4f}); nothing to do")
+            return {"best_score": best, "best_metrics": best_metrics, "epochs_run": len(history)}
+        print(f"resumed after epoch {ck['epoch'] + 1} (best score {best:.4f})")
 
     print(f"{cfg['name']}: {cfg['model']['arch']} ({count_parameters(model) / 1e6:.2f}M params) on {dev}, "
           f"{len(train_df)} train / {len(val_df)} val crops, {steps_per_epoch} steps/epoch, size {d['size']}")
@@ -113,13 +142,15 @@ def train(cfg: dict, train_df: pd.DataFrame, val_df: pd.DataFrame, out_dir: str 
             if limit_batches and step >= limit_batches:
                 break
             x, yc, yf = x.to(dev, non_blocking=True), yc.to(dev), yf.to(dev)
-            lc, lf = model(x)
-            loss = ce_coarse(lc, yc)
-            if (yf != IGNORE).any():  # a batch with no fine labels would give NaN
-                loss = loss + w_fine * ce_fine(lf, yf)
+            with torch.autocast("cuda", dtype=torch.float16, enabled=use_amp):
+                lc, lf = model(x)
+                loss = ce_coarse(lc.float(), yc)
+                if (yf != IGNORE).any():  # a batch with no fine labels would give NaN
+                    loss = loss + w_fine * ce_fine(lf.float(), yf)
             opt.zero_grad(set_to_none=True)
-            loss.backward()
-            opt.step()
+            scaler.scale(loss).backward()
+            scaler.step(opt)
+            scaler.update()
             sched.step()
             run_loss += loss.item() * len(x)
             seen += len(x)
@@ -136,14 +167,20 @@ def train(cfg: dict, train_df: pd.DataFrame, val_df: pd.DataFrame, out_dir: str 
         improved = score > best
         if improved:
             best, best_metrics, stale = score, metrics, 0
-            torch.save({"model": model.state_dict(), "config": cfg, "epoch": epoch + 1,
-                        "coarse_classes": COARSE_CLASSES, "fine_classes": FINE_CLASSES}, out / "best.pt")
+            save_atomic({"model": model.state_dict(), "config": cfg, "epoch": epoch + 1,
+                         "coarse_classes": COARSE_CLASSES, "fine_classes": FINE_CLASSES}, out / "best.pt")
         else:
             stale += 1
-        torch.save({"model": model.state_dict(), "optimizer": opt.state_dict(), "scheduler": sched.state_dict(),
-                    "config": cfg, "epoch": epoch, "best": best, "stale": stale, "best_metrics": best_metrics,
-                    "history": history}, out / "last.pt")
+        finished = epoch + 1 == t["epochs"] or stale >= t.get("patience", 10**9)
+        save_atomic({"model": model.state_dict(), "optimizer": opt.state_dict(), "scheduler": sched.state_dict(),
+                     "scaler": scaler.state_dict(), "config": cfg, "epoch": epoch, "best": best, "stale": stale,
+                     "best_metrics": best_metrics, "history": history, "finished": finished}, out / "last.pt")
         pd.DataFrame(history).to_csv(out / "history.csv", index=False)
+        (out / "status.json").write_text(json.dumps({
+            "name": cfg["name"], "epochs_done": epoch + 1, "epochs": t["epochs"], "best_score": best,
+            "best_epoch": max(history, key=lambda r: r["score"])["epoch"], "finished": finished,
+            "last": {k: row[k] for k in ("val_coarse_f1", "val_fine_f1", "img_per_s", "epoch_s")},
+        }, indent=2, default=float))
 
         done = epoch + 1 - start_epoch
         eta = (time.time() - t_start) / done * (t["epochs"] - epoch - 1)
@@ -163,8 +200,8 @@ def train(cfg: dict, train_df: pd.DataFrame, val_df: pd.DataFrame, out_dir: str 
 
 def run_train(config: str, manifest: str = DEFAULT_MANIFEST, data_root: str = DEFAULT_DATA_ROOT,
               out: str | None = None, epochs: int | None = None, device: str | None = None,
-              resume: bool = False, limit_batches: int = 0) -> dict:
-    cfg = load_config(config)
+              resume: bool = False, limit_batches: int = 0, overrides: list[str] | None = None) -> dict:
+    cfg = apply_overrides(load_config(config), overrides)
     if epochs:
         cfg["train"]["epochs"] = epochs
     train_df = load_manifest(manifest, ("train",))
@@ -183,7 +220,7 @@ def assign_folds(df: pd.DataFrame, k: int, seed: int = 0) -> np.ndarray:
 
 def run_cleanup(config: str, folds: int = 5, manifest: str = DEFAULT_MANIFEST, data_root: str = DEFAULT_DATA_ROOT,
                 out: str | None = None, epochs: int | None = None, device: str | None = None,
-                limit_batches: int = 0) -> Path:
+                limit_batches: int = 0, overrides: list[str] | None = None) -> Path:
     """Train ``folds`` models, each predicting the train+val crops it never saw.
 
     Crops whose label disagrees with a confident out-of-fold prediction are the
@@ -193,7 +230,7 @@ def run_cleanup(config: str, folds: int = 5, manifest: str = DEFAULT_MANIFEST, d
     """
     from .evaluate import predict
 
-    cfg = load_config(config)
+    cfg = apply_overrides(load_config(config), overrides)
     if epochs:
         cfg["train"]["epochs"] = epochs
     root = Path(out or f"runs/cleanup-{cfg['name']}")

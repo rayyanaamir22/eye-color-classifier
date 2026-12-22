@@ -136,11 +136,25 @@ colours. `*best*` marks the epoch saved to `best.pt`.
 
 **Out of memory on `accurate`:** lower `data.batch_size` in `configs/accurate.yaml` (32 → 16).
 
+### Training on Colab instead
+
+Same jobs, on a free T4 GPU, with every epoch checkpointed to Google Drive:
+
+1. `python colab/make_bundle.py` → `dist/bundle.tar.gz` (code, configs, manifest and the crops it uses; ~190 MB).
+2. Open `colab/eyecolor_train.ipynb` in Colab, choose a **T4** runtime, upload the bundle to `/content/`.
+3. Run cells 1–3, then the job cells in order. Stop any job cell whenever you like: the last finished epoch
+   is on Drive (`MyDrive/eye-color-classifier/runs/`), and rerunning the cell resumes it.
+4. Run the last cell to download `eyecolor-results.zip`, then `python colab/import_results.py ~/Downloads/eyecolor-results.zip`.
+
+After relabelling, rebuild and re-upload the bundle so Colab trains on the new labels (the notebook warns if a
+run is resumed on a different bundle than it started with).
+
 ## Layout
 
 ```
 eyecolor/            shared Python package: labels, preprocessing, data/augmentation, model, train, evaluate, CLI
 configs/             training configs: tiny, fast, accurate
+colab/               Colab notebook, bundle builder, results importer
 data_engineering/    dataset pipeline: sources.yaml, ingest, crop, dedupe, build_manifest, label_tool, report
 tests/               pytest suite (runs on synthetic images, no data or network needed)
 plan.md              design and roadmap

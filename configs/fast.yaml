@@ -18,3 +18,4 @@ train:
   fine_loss_weight: 0.5
   patience: 8
   seed: 0
+  amp: true              # mixed precision; only used on CUDA (Colab), ignored on MPS/CPU

@@ -22,3 +22,6 @@ web/dist/
 
 # OS
 .DS_Store
+
+# Colab bundle
+dist/
